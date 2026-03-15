@@ -2,29 +2,67 @@ package main;
 
 import utils.*;
 import java.util.*;
-
-import javax.sound.sampled.LineUnavailableException;
-import javax.sound.sampled.UnsupportedAudioFileException;
-
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
-import javafx.animation.Animation;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.event.EventHandler;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
+import javafx.scene.text.TextFlow;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.Group;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
 import javafx.geometry.*;
 
 public class Main extends Application {
+	private static final Color DARK_BACKGROUND = Color.web("#171717");
+	private static final Color DARK_FOREGROUND = Color.web("#FAFAFA");
+	private static final Color LIGHT_BACKGROUND = Color.web("#FAFAFA");
+	private static final Color LIGHT_FOREGROUND = Color.web("#171717");
+	private static final String GRID_FALLBACK_FONT_FAMILY = "Monospaced";
+	private static final String GAME_FONT_RESOURCE = "/assets/fonts/JetBrainsMono-Regular.ttf";
+	private static final Color DARK_PANEL = Color.web("#232323");
+	private static final Color DARK_PANEL_BORDER = Color.web("#343434");
+	private static final Color LIGHT_PANEL = Color.web("#f3f3f3");
+	private static final Color LIGHT_PANEL_BORDER = Color.web("#d6d6d6");
+	private static final Color DARK_FLOOR = Color.web("#5f5a53");
+	private static final Color DARK_WALL = Color.web("#8b867c");
+	private static final Color DARK_PLAYER = Color.web("#FAFAFA");
+	private static final Color DARK_DOOR = Color.web("#9fd4ff");
+	private static final Color DARK_GOLD = Color.web("#ffd36e");
+	private static final Color DARK_CHECKPOINT = Color.web("#b7f7c8");
+	private static final Color DARK_MOVABLE = Color.web("#c9b8ff");
+	private static final Color DARK_CANNON = Color.web("#ffbf8f");
+	private static final Color DARK_CANNONBALL = Color.web("#ff9b8e");
+	private static final Color DARK_HORIZONTAL_ENEMY = Color.web("#ff8aa5");
+	private static final Color DARK_RANDOM_ENEMY = Color.web("#e6a6ff");
+	private static final Color DARK_STATIC_ENEMY = Color.web("#ffb5b5");
+	private static final Color LIGHT_FLOOR = Color.web("#7c766f");
+	private static final Color LIGHT_WALL = Color.web("#a49f96");
+	private static final Color LIGHT_PLAYER = Color.web("#171717");
+	private static final Color LIGHT_DOOR = Color.web("#0077b8");
+	private static final Color LIGHT_GOLD = Color.web("#c98a00");
+	private static final Color LIGHT_CHECKPOINT = Color.web("#2dbb74");
+	private static final Color LIGHT_MOVABLE = Color.web("#7452c8");
+	private static final Color LIGHT_CANNON = Color.web("#d9781a");
+	private static final Color LIGHT_CANNONBALL = Color.web("#d94b43");
+	private static final Color LIGHT_HORIZONTAL_ENEMY = Color.web("#e5464f");
+	private static final Color LIGHT_RANDOM_ENEMY = Color.web("#9370db");
+	private static final Color LIGHT_STATIC_ENEMY = Color.web("#b94548");
+	private static final Path DEBUG_LOG_PATH = Path.of(".world-of-ascii-debug.log");
+	private static final GameSaveManager SAVE_MANAGER = new GameSaveManager();
 	
 	//Logo text
 	public static final String LOGO = " __      __            .__       .___ ________   _____     _____    __________________ .___.___ \n" + 
@@ -49,142 +87,736 @@ public class Main extends Application {
 	
 	//javafx objects (stage, scene, borderpane, labels)
 	public Stage window = null;
-	public Label main = new Label();
-	public Label stats = new Label();
+	public TextFlow main = new TextFlow();
 	public Label logo = new Label(LOGO);
-	public Label legend = new Label(LEGEND);
+	public Label roomValue = new Label();
+	public Label goldValue = new Label();
+	public Label livesValue = new Label();
+	public Label legendTitle = new Label("Legend");
+	public Label legendBody = new Label(LEGEND);
+	public Label resetTitle = new Label("Reset Game");
+	public Label resetBody = new Label("This will delete your saved progress, return you to the starting room, restore your gold, checkpoint, and lives to a brand-new run, and overwrite the autosave.\n\nYou cannot undo this.");
 	public BorderPane root = new BorderPane();
+	public StackPane appShell = new StackPane();
+	public StackPane boardContainer = new StackPane();
+	public Group boardGroup = new Group(main);
+	public HBox header = new HBox(20);
+	public HBox statusPanel = new HBox(20);
+	public VBox actionRail = new VBox(12);
+	public Button themeToggle = new Button();
+	public Button legendToggle = new Button("Legend");
+	public Button resetToggle = new Button("Reset Game");
+	public StackPane modalScrim = new StackPane();
+	public StackPane modalHost = new StackPane();
+	public VBox legendModal = new VBox(16);
+	public Button legendClose = new Button("Close");
+	public VBox resetModal = new VBox(16);
+	public HBox resetActions = new HBox(12);
+	public Button resetConfirm = new Button("Reset Progress");
+	public Button resetCancel = new Button("Cancel");
 	public Scene scene;
+	public AnimationTimer gameLoop;
+	public VBox activeModal = null;
 	
 	//player object
 	public static Player player = new Player();
-	
-	//control boolean variables
-	public static boolean playAgainBoolean = false;
-	public static boolean won = false;
 	
 	//miscellaneous objects / variables
 	public static Scanner scan = new Scanner(System.in);
 	public static final int MAXIMUM_GOLD = 85;
 	public static MusicPlayer musicPlayer = null;
+	public static Main activeInstance = null;
+	public boolean darkMode = true;
+	public Font boardFont = null;
+	public Font logoFont = null;
+	public ArrayList<Text> boardGlyphs = new ArrayList<Text>();
+	public int renderedBoardRows = -1;
+	public int renderedBoardCols = -1;
+	public double lastBoardContainerWidth = -1;
+	public double lastBoardContainerHeight = -1;
+	public boolean autosaveRequested = false;
+	public boolean shutdownInProgress = false;
 	
 	//static initialization to initialize the musicPlayer object and handle its exceptions
+
+	public static final boolean DEBUG = Boolean.getBoolean("worldofascii.debug");
+
+	public static void debug(String message, Object... args) {
+		if(!DEBUG)
+			return;
+
+		String line = "[world-of-ascii] " + String.format(Locale.ROOT, message, args);
+		try {
+			Files.writeString(DEBUG_LOG_PATH, line + System.lineSeparator(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+		} catch(IOException exception) {
+		}
+	}
+
+	public static Path getDebugLogPath() {
+		return DEBUG_LOG_PATH.toAbsolutePath();
+	}
+
+	public static void requestAutosave() {
+		if(activeInstance != null)
+			activeInstance.autosaveRequested = true;
+	}
+
+	public static void playSound(SoundEffect effect, int sourceRow, int sourceCol) {
+		debug("Dispatch sound %s active=%s manager=%s player=%s source=(%d,%d)",
+				effect.name(),
+				Boolean.toString(activeInstance != null),
+				Boolean.toString(true),
+				Boolean.toString(player != null),
+				sourceRow,
+				sourceCol);
+		if(activeInstance == null || player == null)
+			return;
+
+		try {
+			NativeSoundPlayer.play(effect, player, sourceRow, sourceCol);
+		} catch(RuntimeException exception) {
+			debug("Dispatch sound %s failed: %s", effect.name(), exception.getMessage());
+		}
+	}
+
+	public static void playPlayerSound(SoundEffect effect) {
+		if(player != null)
+			playSound(effect, player.getCurrentRow(), player.getCurrentCol());
+	}
 	
+	private static Font getGameFont(double size) {
+		try(InputStream fontStream = Main.class.getResourceAsStream(GAME_FONT_RESOURCE)) {
+			if(fontStream != null) {
+				Font font = Font.loadFont(fontStream, size);
+				if(font != null)
+					return font;
+			}
+		} catch(IOException e) {
+		}
+		
+		return Font.font(GRID_FALLBACK_FONT_FAMILY, size);
+	}
+
+	private Label createIconLabel(String icon, Color color) {
+		Label iconLabel = new Label(icon);
+		iconLabel.setTextFill(color);
+		iconLabel.setFont(Font.font("System", 24));
+		iconLabel.setMinWidth(24);
+		return iconLabel;
+	}
+
+	private VBox createMetricText(String labelText, Label valueLabel) {
+		Label label = new Label(labelText);
+		label.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-letter-spacing: 0.8px;");
+		valueLabel.setStyle("-fx-font-size: 16px; -fx-font-weight: bold;");
+		VBox metricText = new VBox(3, label, valueLabel);
+		metricText.setAlignment(Pos.CENTER_LEFT);
+		return metricText;
+	}
+
+	private HBox createStatCard(String icon, Color color, String labelText, Label valueLabel) {
+		HBox statCard = new HBox(12, createIconLabel(icon, color), createMetricText(labelText, valueLabel));
+		statCard.setAlignment(Pos.CENTER_LEFT);
+		statCard.setPadding(new Insets(10, 22, 10, 22));
+		statCard.setPrefWidth(170);
+		statCard.setMinWidth(170);
+		HBox.setHgrow(statCard, Priority.ALWAYS);
+		return statCard;
+	}
+
+	private void configureModalPanel(VBox modal, double maxWidth) {
+		modal.setMaxWidth(maxWidth);
+		modal.setMinHeight(Region.USE_PREF_SIZE);
+		modal.setPrefHeight(Region.USE_COMPUTED_SIZE);
+		modal.setMaxHeight(Region.USE_PREF_SIZE);
+		modal.setFillWidth(true);
+	}
+
+	private Color getPanelColor() {
+		return darkMode ? DARK_PANEL : LIGHT_PANEL;
+	}
+
+	private Color getPanelBorderColor() {
+		return darkMode ? DARK_PANEL_BORDER : LIGHT_PANEL_BORDER;
+	}
+
+	private Color getBoardColor(char symbol) {
+		if(darkMode) {
+			switch(symbol) {
+			case '#':
+				return DARK_WALL;
+			case '.':
+				return DARK_FLOOR;
+			case 'P':
+				return DARK_PLAYER;
+			case 'D':
+				return DARK_DOOR;
+			case 'G':
+				return DARK_GOLD;
+			case 'C':
+				return DARK_CHECKPOINT;
+			case '@':
+				return DARK_MOVABLE;
+			case '+':
+				return DARK_CANNON;
+			case 'o':
+				return DARK_CANNONBALL;
+			case 'S':
+				return DARK_HORIZONTAL_ENEMY;
+			case 'X':
+				return DARK_RANDOM_ENEMY;
+			case 'T':
+				return DARK_STATIC_ENEMY;
+			default:
+				return DARK_FOREGROUND;
+			}
+		}
+
+		switch(symbol) {
+		case '#':
+			return LIGHT_WALL;
+		case '.':
+			return LIGHT_FLOOR;
+		case 'P':
+			return LIGHT_PLAYER;
+		case 'D':
+			return LIGHT_DOOR;
+		case 'G':
+			return LIGHT_GOLD;
+		case 'C':
+			return LIGHT_CHECKPOINT;
+		case '@':
+			return LIGHT_MOVABLE;
+		case '+':
+			return LIGHT_CANNON;
+		case 'o':
+			return LIGHT_CANNONBALL;
+		case 'S':
+			return LIGHT_HORIZONTAL_ENEMY;
+		case 'X':
+			return LIGHT_RANDOM_ENEMY;
+		case 'T':
+			return LIGHT_STATIC_ENEMY;
+		default:
+			return LIGHT_FOREGROUND;
+		}
+	}
+
+	private boolean boardFits(double fontSize, int rows, int cols, double maxWidth, double maxHeight) {
+		Font font = getGameFont(fontSize);
+		Text widthSample = new Text("W ");
+		widthSample.setFont(font);
+		Text heightSample = new Text("W");
+		heightSample.setFont(font);
+
+		double boardWidth = cols * widthSample.getLayoutBounds().getWidth();
+		double boardHeight = rows * (heightSample.getLayoutBounds().getHeight() * 1.18);
+		return boardWidth <= maxWidth && boardHeight <= maxHeight;
+	}
+
+	private void updateBoardFont() {
+		if(boardContainer.getWidth() <= 0 || boardContainer.getHeight() <= 0)
+			return;
+
+		char[][] board = player.getCurrentRoom().getRawArray();
+		int rows = board.length;
+		int cols = board[0].length;
+		double containerWidth = boardContainer.getWidth();
+		double containerHeight = boardContainer.getHeight();
+		if(rows == renderedBoardRows && cols == renderedBoardCols &&
+				Math.abs(containerWidth - lastBoardContainerWidth) < 0.5 &&
+				Math.abs(containerHeight - lastBoardContainerHeight) < 0.5 &&
+				boardFont != null)
+			return;
+
+		double maxWidth = Math.max(200, boardContainer.getWidth() - 32);
+		double maxHeight = Math.max(200, boardContainer.getHeight() - 32);
+		double low = 10;
+		double high = 34;
+
+		while(high - low > 0.25) {
+			double mid = (low + high) / 2;
+			if(boardFits(mid, rows, cols, maxWidth, maxHeight))
+				low = mid;
+			else
+				high = mid;
+		}
+
+		boardFont = getGameFont(low);
+		lastBoardContainerWidth = containerWidth;
+		lastBoardContainerHeight = containerHeight;
+	}
+
+	private void ensureBoardGlyphs(int rows, int cols) {
+		if(renderedBoardRows == rows && renderedBoardCols == cols && !boardGlyphs.isEmpty())
+			return;
+
+		main.getChildren().clear();
+		boardGlyphs.clear();
+
+		for(int i = 0; i < rows; i++) {
+			for(int j = 0; j < cols; j++) {
+				Text tile = new Text(". ");
+				boardGlyphs.add(tile);
+				main.getChildren().add(tile);
+			}
+
+			Text newline = new Text("\n");
+			boardGlyphs.add(newline);
+			main.getChildren().add(newline);
+		}
+
+		renderedBoardRows = rows;
+		renderedBoardCols = cols;
+		debug("Rebuilt board glyph cache for %dx%d room", rows, cols);
+	}
+
+	private void renderBoard() {
+		if(boardFont == null)
+			return;
+
+		updateBoardFont();
+		char[][] board = player.getCurrentRoom().getRawArray();
+		ensureBoardGlyphs(board.length, board[0].length);
+		int glyphIndex = 0;
+
+		for(int i = 0; i < board.length; i++) {
+			for(int j = 0; j < board[i].length; j++) {
+				boolean showPlayer = player.isVisibleForRender() && i == player.getCurrentRow() && j == player.getCurrentCol();
+				char symbol = showPlayer ? 'P' : board[i][j];
+				Text tile = boardGlyphs.get(glyphIndex++);
+				tile.setText(symbol + " ");
+				tile.setFont(boardFont);
+				tile.setFill(getBoardColor(symbol));
+			}
+
+			Text newline = boardGlyphs.get(glyphIndex++);
+			newline.setText("\n");
+			newline.setFont(boardFont);
+		}
+	}
+
+	private String formatRoomName(String name) {
+		String withSpaces = name.replaceAll("([a-z])([A-Z])", "$1 $2");
+		return withSpaces.substring(0, 1).toUpperCase(Locale.ROOT) + withSpaces.substring(1);
+	}
+
+	private void updateStatusPanel() {
+		roomValue.setText(formatRoomName(player.getCurrentRoom().getName()));
+		goldValue.setText(player.getGold() + " / " + MAXIMUM_GOLD);
+		livesValue.setText(player.getLives() + " / " + Player.MAX_LIVES);
+	}
+
+	private Color getBackgroundColor() {
+		return darkMode ? DARK_BACKGROUND : LIGHT_BACKGROUND;
+	}
+
+	private Color getForegroundColor() {
+		return darkMode ? DARK_FOREGROUND : LIGHT_FOREGROUND;
+	}
+
+	private String getButtonStyle() {
+		String backgroundHex = darkMode ? "#171717" : "#FAFAFA";
+		String foregroundHex = darkMode ? "#FAFAFA" : "#171717";
+		return "-fx-background-color: " + backgroundHex + ";" +
+				"-fx-text-fill: " + foregroundHex + ";" +
+				"-fx-border-color: " + foregroundHex + ";" +
+				"-fx-border-radius: 0;" +
+				"-fx-background-radius: 0;";
+	}
+
+	private void requestGameFocus() {
+		if(scene != null && scene.getRoot() != null)
+			scene.getRoot().requestFocus();
+	}
+
+	private boolean isBoardInteractive() {
+		return root.getCenter() == boardContainer && activeModal == null;
+	}
+
+	private void showModal(VBox modal, Button focusTarget) {
+		activeModal = modal;
+		modalHost.getChildren().setAll(modal);
+		modalScrim.setVisible(true);
+		modalScrim.setManaged(true);
+		if(focusTarget != null)
+			focusTarget.requestFocus();
+	}
+
+	private void hideModal() {
+		activeModal = null;
+		modalHost.getChildren().clear();
+		modalScrim.setVisible(false);
+		modalScrim.setManaged(false);
+		requestGameFocus();
+	}
+
+	private void showLegend() {
+		showModal(legendModal, legendClose);
+	}
+
+	private void showResetConfirmation() {
+		showModal(resetModal, resetCancel);
+	}
+
+	private void requestAutosaveIfNeeded() {
+		if(!autosaveRequested)
+			return;
+
+		autosaveRequested = false;
+		SAVE_MANAGER.requestSave(createSaveSnapshot());
+	}
+
+	private GameSave createSaveSnapshot() {
+		GameSave save = new GameSave();
+		save.player = player.toSaveState();
+		for(Room room : Rooms.rooms)
+			save.rooms.add(room.toSaveState());
+		return save;
+	}
+
+	private void applyLoadedSave(GameSave save) {
+		Rooms.reset();
+		player = new Player();
+		HashMap<String, GameSave.RoomState> savedRooms = new HashMap<String, GameSave.RoomState>();
+		for(GameSave.RoomState roomState : save.rooms)
+			savedRooms.put(roomState.name, roomState);
+		for(Room room : Rooms.rooms) {
+			GameSave.RoomState roomState = savedRooms.get(room.getName());
+			if(roomState != null)
+				room.applySaveState(roomState);
+			room.setPlayer(player);
+		}
+		player.applySaveState(save.player);
+		requestAutosave();
+		debug("Loaded save from %s", SAVE_MANAGER.getSavePath());
+	}
+
+	private void restoreSavedGameIfPresent() {
+		Optional<GameSave> save = SAVE_MANAGER.load();
+		if(save.isPresent()) {
+			try {
+				applyLoadedSave(save.get());
+				return;
+			} catch(RuntimeException exception) {
+				debug("Failed to restore save, starting fresh instead: %s", exception.getMessage());
+				SAVE_MANAGER.deleteSave();
+			}
+		}
+		resetGameState(false, false);
+	}
+
+	private void saveStateNow() {
+		SAVE_MANAGER.saveNow(createSaveSnapshot());
+	}
+
+	private void beginShutdown() {
+		if(shutdownInProgress)
+			return;
+
+		shutdownInProgress = true;
+		debug("Shutdown requested");
+		if(gameLoop != null)
+			gameLoop.stop();
+		root.setDisable(true);
+		requestAutosaveIfNeeded();
+		GameSave snapshot = createSaveSnapshot();
+		NativeSoundPlayer.stop();
+
+		Thread shutdownThread = new Thread(() -> {
+			try {
+				SAVE_MANAGER.requestSave(snapshot);
+				SAVE_MANAGER.shutdown();
+			} finally {
+				Platform.runLater(() -> {
+					debug("Shutdown completed");
+					window.hide();
+					Platform.exit();
+				});
+			}
+		}, "world-of-ascii-shutdown");
+		shutdownThread.setDaemon(false);
+		shutdownThread.start();
+	}
+
+	private void resetGameState(boolean deleteSave, boolean persistFreshState) {
+		if(deleteSave)
+			SAVE_MANAGER.deleteSave();
+		Rooms.reset();
+		player = new Player();
+		player.clearTransientState();
+		boardGlyphs.clear();
+		renderedBoardRows = -1;
+		renderedBoardCols = -1;
+		lastBoardContainerWidth = -1;
+		lastBoardContainerHeight = -1;
+		syncSoundscape();
+		if(persistFreshState)
+			requestAutosave();
+	}
+
+	private void applyTheme() {
+		Color backgroundColor = getBackgroundColor();
+		Color foregroundColor = getForegroundColor();
+		Color panelColor = getPanelColor();
+		Color panelBorderColor = getPanelBorderColor();
+		String borderStyle = "-fx-background-color: " + toHex(panelColor) + ";" +
+				"-fx-border-color: " + toHex(panelBorderColor) + ";" +
+				"-fx-border-width: 1;" +
+				"-fx-border-radius: 10;" +
+				"-fx-background-radius: 10;";
+
+		root.setBackground(new Background(new BackgroundFill(backgroundColor, CornerRadii.EMPTY, Insets.EMPTY)));
+		if(scene != null)
+			scene.setFill(backgroundColor);
+
+		logo.setTextFill(foregroundColor);
+		themeToggle.setText(darkMode ? "Light Mode" : "Dark Mode");
+		themeToggle.setStyle(getButtonStyle());
+		legendToggle.setStyle(getButtonStyle());
+		resetToggle.setStyle(getButtonStyle());
+		roomValue.setTextFill(foregroundColor);
+		goldValue.setTextFill(foregroundColor);
+		livesValue.setTextFill(foregroundColor);
+		statusPanel.setPadding(new Insets(6, 0, 6, 0));
+		for(Node child : statusPanel.getChildren()) {
+			if(child instanceof HBox) {
+				((HBox) child).setStyle(borderStyle);
+				for(Node cardChild : ((HBox) child).getChildren()) {
+					if(cardChild instanceof VBox) {
+						for(Node textChild : ((VBox) cardChild).getChildren()) {
+							if(textChild instanceof Label)
+								((Label) textChild).setTextFill(foregroundColor);
+						}
+					}
+				}
+			}
+		}
+		legendTitle.setTextFill(foregroundColor);
+		legendTitle.setFont(Font.font("System", 20));
+		legendBody.setTextFill(foregroundColor);
+		legendBody.setStyle("-fx-font-size: 15px;");
+		resetTitle.setTextFill(foregroundColor);
+		resetTitle.setFont(Font.font("System", 20));
+		resetBody.setTextFill(foregroundColor);
+		resetBody.setStyle("-fx-font-size: 15px;");
+		legendModal.setStyle(borderStyle);
+		resetModal.setStyle(borderStyle);
+		legendClose.setStyle(getButtonStyle());
+		resetConfirm.setStyle(getButtonStyle());
+		resetCancel.setStyle(getButtonStyle());
+		modalScrim.setBackground(new Background(new BackgroundFill(Color.rgb(0, 0, 0, darkMode ? 0.55 : 0.18), CornerRadii.EMPTY, Insets.EMPTY)));
+		actionRail.setPadding(new Insets(12, 12, 12, 0));
+		renderBoard();
+
+		Node centerNode = root.getCenter();
+		if(centerNode instanceof VBox)
+			styleOverlay((VBox) centerNode, foregroundColor);
+	}
+
+	private String toHex(Color color) {
+		int red = (int) Math.round(color.getRed() * 255);
+		int green = (int) Math.round(color.getGreen() * 255);
+		int blue = (int) Math.round(color.getBlue() * 255);
+		return String.format("#%02X%02X%02X", red, green, blue);
+	}
+
+	private void styleOverlay(VBox overlay, Color foregroundColor) {
+		overlay.setBackground(new Background(new BackgroundFill(getBackgroundColor(), CornerRadii.EMPTY, Insets.EMPTY)));
+
+		for(Node child : overlay.getChildren()) {
+			if(child instanceof Label)
+				((Label) child).setTextFill(foregroundColor);
+			else if(child instanceof Button)
+				((Button) child).setStyle(getButtonStyle());
+		}
+	}
+
+	private VBox createReplayPrompt(String message, Runnable onYes, Runnable onNo) {
+		VBox questions = new VBox(12);
+		Label playAgain = new Label(message);
+		Button yesButton = new Button("Yes");
+		Button noButton = new Button("No");
+
+		yesButton.setOnAction(e -> onYes.run());
+		noButton.setOnAction(e -> onNo.run());
+
+		questions.getChildren().addAll(playAgain, yesButton, noButton);
+		styleOverlay(questions, getForegroundColor());
+		questions.setAlignment(Pos.CENTER);
+		questions.setPadding(new Insets(24));
+		return questions;
+	}
+
+	private void showBoard() {
+		root.setCenter(boardContainer);
+	}
+
+	private void refreshGameView() {
+		updateStatusPanel();
+		renderBoard();
+	}
+
+	private void syncSoundscape() {
+	}
+
+	private void handleMovement(Direction direction) {
+		if(!isBoardInteractive())
+			return;
+		boolean moved = player.move(direction);
+		debug("Movement %s moved=%s room=%s pos=(%d,%d)", direction.name(), Boolean.toString(moved), player.getCurrentRoom().getName(), player.getCurrentRow(), player.getCurrentCol());
+		if(moved) {
+			playPlayerSound(SoundEffect.PLAYER_STEP);
+			requestAutosave();
+		}
+	}
+
+	private void showReplayPrompt(String message) {
+		root.setCenter(createReplayPrompt(message, () -> {
+			resetGameState(true, true);
+			showBoard();
+			refreshGameView();
+			requestGameFocus();
+		}, () -> {
+			beginShutdown();
+		}));
+	}
 	
 	//javafx start method
 	@Override
 	public void start(Stage primaryStage) throws Exception {
-		do {
-			//setting attributes for javafx objects
-			window = primaryStage;
-			window.setTitle("World Of ASCII");
-	
-			main.setFont(Font.font("Courier", 12));
-			main.setTextFill(Color.BLACK);
-			stats.setFont(Font.font("Courier", 14));
-			logo.setFont(Font.font("Courier", 20));
-			legend.setFont(Font.font("Courier", 20));
-	
-			root.setCenter(main);
-			root.setTop(logo);
-			root.setBottom(legend);
-			root.setRight(stats);
-	
-			scene = new Scene(root, 1200, 750, Color.BLACK);
-			
-			//creating a key listener for the scene to handle arrow key presses in the player's move method
-			scene.setOnKeyPressed(new EventHandler<KeyEvent>() {
-				@Override
-				public void handle(KeyEvent event) {
-					switch(event.getCode()) {
-					case UP:
-						player.move(Direction.UP);
-						break;
-					case DOWN:
-						player.move(Direction.DOWN);
-						break;
-					case LEFT:
-						player.move(Direction.LEFT);
-						break;
-					case RIGHT:
-						player.move(Direction.RIGHT);
-						break;
-					}
+		activeInstance = this;
+		window = primaryStage;
+		window.setTitle("World Of ASCII");
+		boardFont = getGameFont(14);
+		logoFont = getGameFont(14);
+		restoreSavedGameIfPresent();
+		NativeSoundPlayer.warmUp();
+		debug("Debug logging enabled. Save=%s Log=%s", SAVE_MANAGER.getSavePath(), getDebugLogPath());
+		boardContainer.getChildren().setAll(boardGroup);
+		boardContainer.setAlignment(Pos.CENTER);
+		boardContainer.setPadding(new Insets(12));
+		boardContainer.widthProperty().addListener((observable, oldValue, newValue) -> renderBoard());
+		boardContainer.heightProperty().addListener((observable, oldValue, newValue) -> renderBoard());
+		main.setTextAlignment(TextAlignment.LEFT);
+		main.setMouseTransparent(true);
+		logo.setFont(logoFont);
+		root.setFocusTraversable(true);
+		themeToggle.setFocusTraversable(false);
+		legendToggle.setFocusTraversable(false);
+		resetToggle.setFocusTraversable(false);
+		themeToggle.setOnAction(e -> {
+			darkMode = !darkMode;
+			applyTheme();
+			requestGameFocus();
+		});
+		legendToggle.setOnAction(e -> showLegend());
+		resetToggle.setOnAction(e -> showResetConfirmation());
+		legendClose.setOnAction(e -> hideModal());
+		resetCancel.setOnAction(e -> hideModal());
+		resetConfirm.setOnAction(e -> {
+			hideModal();
+			resetGameState(true, true);
+			showBoard();
+			refreshGameView();
+		});
+		legendBody.setWrapText(true);
+		resetBody.setWrapText(true);
+		configureModalPanel(legendModal, 420);
+		legendModal.setPadding(new Insets(20));
+		legendModal.getChildren().setAll(legendTitle, legendBody, legendClose);
+		configureModalPanel(resetModal, 460);
+		resetModal.setPadding(new Insets(20));
+		resetActions.setAlignment(Pos.CENTER_RIGHT);
+		resetActions.getChildren().setAll(resetCancel, resetConfirm);
+		resetModal.getChildren().setAll(resetTitle, resetBody, resetActions);
+		modalScrim.getChildren().setAll(modalHost);
+		modalScrim.setAlignment(Pos.CENTER);
+		modalScrim.setVisible(false);
+		modalScrim.setManaged(false);
+		modalScrim.setOnMouseClicked(e -> {
+			if(e.getTarget() == modalScrim)
+				hideModal();
+		});
+		HBox roomCard = createStatCard("⌂", Color.web("#9fd4ff"), "ROOM", roomValue);
+		HBox goldCard = createStatCard("◈", Color.web("#ffd36e"), "GOLD", goldValue);
+		HBox livesCard = createStatCard("♥", Color.web("#ff8aa5"), "LIVES", livesValue);
+		statusPanel.getChildren().setAll(roomCard, goldCard, livesCard);
+		statusPanel.setAlignment(Pos.CENTER_RIGHT);
+		statusPanel.setMaxWidth(Double.MAX_VALUE);
+		Region headerSpacer = new Region();
+		header.getChildren().setAll(logo, headerSpacer, statusPanel);
+		HBox.setHgrow(headerSpacer, Priority.ALWAYS);
+		HBox.setHgrow(statusPanel, Priority.ALWAYS);
+		header.setAlignment(Pos.TOP_LEFT);
+		header.setPadding(new Insets(14, 18, 6, 18));
+		actionRail.getChildren().setAll(themeToggle, legendToggle, resetToggle);
+		actionRail.setAlignment(Pos.TOP_RIGHT);
+		showBoard();
+		root.setTop(header);
+		root.setBottom(null);
+		root.setRight(actionRail);
+
+		appShell.getChildren().setAll(root, modalScrim);
+		scene = new Scene(appShell, 1200, 750, getBackgroundColor());
+		refreshGameView();
+		syncSoundscape();
+		applyTheme();
+
+		scene.addEventFilter(KeyEvent.KEY_PRESSED, new EventHandler<KeyEvent>() {
+			@Override
+			public void handle(KeyEvent event) {
+				switch(event.getCode()) {
+				case UP:
+					handleMovement(Direction.UP);
+					event.consume();
+					break;
+				case DOWN:
+					handleMovement(Direction.DOWN);
+					event.consume();
+					break;
+				case LEFT:
+					handleMovement(Direction.LEFT);
+					event.consume();
+					break;
+				case RIGHT:
+					handleMovement(Direction.RIGHT);
+					event.consume();
+					break;
+				default:
+					break;
 				}
-			});
-			
-			//creating an animation timer to constantly update the javafx screen
-			AnimationTimer timer = new AnimationTimer() {
-				@Override
-				public void handle(long now) {
-					//setting the labels on the scene to the player's stats, logo, legend, and the arrayToString() (string representation) of the player's current room's current state
-					stats.setText(player.toString());
+			}
+		});
+
+		gameLoop = new AnimationTimer() {
+			@Override
+			public void handle(long now) {
+				if(isBoardInteractive()) {
+					player.tickRespawnEffect();
 					player.getCurrentRoom().update();
-					String str = player.getCurrentRoom().arrayToString();
-					main.setText(str);
-					
-					//ending the animation timer if the player collects all of the gold
-					if(player.getGold() >= MAXIMUM_GOLD) {
-						VBox questions = new VBox();
-						Label playAgain = new Label("You won the game! Would you like to play again?");
-						Button yesButton = new Button("Yes");
-						Button noButton = new Button("No");
-						questions.getChildren().addAll(playAgain, yesButton, noButton);
-						root.setCenter(questions);
-						
-						yesButton.setOnAction(e -> {
-							System.out.println("Button clicked (yes) ");
-							reset();
-							playAgainBoolean = true;
-							root.setCenter(main);
-							this.stop();
-						});
-						
-						noButton.setOnAction(e -> {
-							System.out.println("Button clicked (no) ");
-							playAgainBoolean = false;
-							window.close();
-							System.exit(1);
-							this.stop();
-						});
-					}
-					
-					if(player.getLives() == 0) {
-						VBox questions = new VBox();
-						Label playAgain = new Label("You lost all your lives! Would you like to play again?");
-						Button yesButton = new Button("Yes");
-						Button noButton = new Button("No");
-						questions.getChildren().addAll(playAgain, yesButton, noButton);
-						root.setCenter(questions);
-						
-						yesButton.setOnAction(e -> {
-							reset();
-							root.setCenter(main);
-							this.stop();
-						});
-						
-						noButton.setOnAction(e -> {
-							window.close();
-							System.exit(1);
-						});
-					}
 				}
-			};
-			
-			//closig the window if the player won
-			
-			//starting the animation timer
-			timer.start();
-	
-			//showing and setting the scene for the stage (window)
-			window.setScene(scene);
-			window.show();
-		} while(playAgainBoolean);
-	}
-	
-	public static void reset() {
-		Rooms.reset();
-		player = new Player();
+				syncSoundscape();
+				refreshGameView();
+				requestAutosaveIfNeeded();
+
+				if(root.getCenter() == boardContainer && player.getGold() >= MAXIMUM_GOLD)
+					showReplayPrompt("You won the game! Would you like to play again?");
+
+				if(root.getCenter() == boardContainer && player.getLives() == 0)
+					showReplayPrompt("You lost all your lives! Would you like to play again?");
+			}
+		};
+		gameLoop.start();
+
+		window.setOnCloseRequest(event -> {
+			event.consume();
+			beginShutdown();
+		});
+
+		window.setScene(scene);
+		window.show();
+		requestGameFocus();
 	}
 	
 	//first half of the game, the console portion: 

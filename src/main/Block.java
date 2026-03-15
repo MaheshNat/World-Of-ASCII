@@ -29,8 +29,7 @@ public class Block {
 	public Block(int row, int col, int value) {
 		this.row = row;
 		this.col = col;
-		this.type = type;
-		type = BlockType.GOLD;
+		this.type = BlockType.GOLD;
 		this.value = value;
 	}
 
@@ -79,20 +78,19 @@ public class Block {
 	
 	//method to test if the block is touching a particular row and coloumn
 	public boolean isTouching(int row, int col) {
-		return (player.getCurrentRow() == row) && (player.getCurrentCol() == col);
+		return this.row == row && this.col == col;
 	}
 	
 	//method to set the player's location back to their last checkpoint, if the block is touching the player (used for enemy blocks)
 	public void handleCollisions() {
-		if(isTouchingPlayer()) {
-			player.setCurrentRow(player.getCheckpointRow());
-			player.setCurrentCol(player.getCheckpointCol());
-			player.decrementLives();
-		}
+		if(isTouchingPlayer())
+			player.damageAndRespawn();
 	}
 	
 	//method to test if a specific location houses a boundary (#, D, or @)
 	public boolean isBoundary(char[][] rawArray, int row, int col) {
+		if(!room.contains(row, col))
+			return true;
 		return (rawArray[row][col] == '#') || (rawArray[row][col] == 'D') || (rawArray[row][col] == '@');
 	}
 	
@@ -101,7 +99,116 @@ public class Block {
 	}
 	
 	public boolean canMove(char[][] rawArray, int row, int col) {
-		return (rawArray[row][col] != '#') && (rawArray[row][col] != 'D');
+		if(!room.contains(row, col))
+			return false;
+		return rawArray[row][col] == '.';
+	}
+
+	private Block getBlockAt(int row, int col) {
+		return room.getBlockAt(row, col);
+	}
+
+	private void removeMovingEnemyAt(int row, int col) {
+		Block removingBlock = getBlockAt(row, col);
+		if(removingBlock != null && (removingBlock.type == BlockType.HORIZONTAL_ENEMY || removingBlock.type == BlockType.RANDOM_ENEMY || removingBlock.type == BlockType.CANNONBALL))
+			room.getBlocks().remove(removingBlock);
+	}
+
+	public boolean tryPush(Direction pushDirection) {
+		if(type != BlockType.MOVABLE)
+			return false;
+
+		char[][] rawArray = room.getRawArray();
+		int nextRow = row;
+		int nextCol = col;
+
+		switch(pushDirection) {
+		case UP:
+			nextRow--;
+			break;
+		case DOWN:
+			nextRow++;
+			break;
+		case LEFT:
+			nextCol--;
+			break;
+		case RIGHT:
+			nextCol++;
+			break;
+		}
+
+		if(isMovingEnemy(rawArray, nextRow, nextCol))
+			removeMovingEnemyAt(nextRow, nextCol);
+
+		if(!canMove(room.getRawArray(), nextRow, nextCol))
+			return false;
+
+		row = nextRow;
+		col = nextCol;
+		Main.playSound(SoundEffect.BLOCK_PUSH, row, col);
+		Main.requestAutosave();
+		return true;
+	}
+
+	public GameSave.BlockState toSaveState() {
+		GameSave.BlockState state = new GameSave.BlockState();
+		state.type = type.name();
+		state.row = row;
+		state.col = col;
+		state.speed = speed;
+		state.counter = counter;
+		state.bulletSpeed = bulletSpeed;
+		state.value = value;
+		state.nextRoom = nextRoom == null ? "" : nextRoom;
+		state.nextRoomRow = nextRoomRow;
+		state.nextRoomCol = nextRoomCol;
+		state.direction = direction == null ? "" : direction.name();
+		return state;
+	}
+
+	public static Block fromSaveState(GameSave.BlockState state) {
+		BlockType blockType = BlockType.valueOf(state.type);
+		Block block;
+
+		switch(blockType) {
+		case DOOR:
+			block = new Block(state.row, state.col, state.nextRoom, state.nextRoomRow, state.nextRoomCol);
+			break;
+		case GOLD:
+			block = new Block(state.row, state.col, state.value);
+			break;
+		case CHECKPOINT:
+		case MOVABLE:
+		case STATIC_ENEMY:
+			block = new Block(state.row, state.col, blockType);
+			break;
+		case CANNON:
+			block = new Block(state.row, state.col, Direction.valueOf(state.direction), state.speed, state.bulletSpeed);
+			break;
+		case CANNONBALL:
+		case HORIZONTAL_ENEMY:
+			block = new Block(state.row, state.col, blockType, Direction.valueOf(state.direction), state.speed);
+			break;
+		case RANDOM_ENEMY:
+			block = new Block(state.row, state.col, blockType, Direction.UP, state.speed);
+			break;
+		default:
+			throw new IllegalArgumentException("Unsupported block type in save: " + blockType);
+		}
+
+		block.setCounter(state.counter);
+		return block;
+	}
+
+	private boolean spawnCannonballIfPossible(int targetRow, int targetCol, Direction targetDirection) {
+		char[][] rawArray = room.getRawArray();
+		if(isBoundary(rawArray, targetRow, targetCol))
+			return false;
+
+		Block cannonball = new Block(targetRow, targetCol, BlockType.CANNONBALL, targetDirection, bulletSpeed);
+		cannonball.setRoom(room);
+		room.getBlocks().add(cannonball);
+		return true;
 	}
 	
 	//update block, which will be called in the animation timer in the main method
@@ -111,132 +218,61 @@ public class Block {
 		//if the block is a door, setting the player's location and current room to that specified in the block variable, as well as setting its checkpoint row and checkpoint coloumn
 		case DOOR:
 			if(isTouchingPlayer()) {
+				Main.playSound(SoundEffect.DOOR, row, col);
+				Main.debug("Door transition %s -> %s", player.getCurrentRoom().getName(), nextRoom);
 				player.setCurrentRoom(Rooms.roomsMap.get(nextRoom));
 				player.setCurrentRow(nextRoomRow);
 				player.setCurrentCol(nextRoomCol);
 				player.setCheckpointRow(nextRoomRow);
 				player.setCheckpointCol(nextRoomCol);
+				Main.requestAutosave();
 			}
 			break;
 		//if the block is gold, increasing the player's gold variable by the value specified by the block, and removing the block from its room all if the block is touching the player
 		case GOLD:
 			if(isTouchingPlayer()) {
+				Main.playSound(SoundEffect.GOLD_PICKUP, row, col);
 				player.setGold(player.getGold() + value);
 				room.getBlocks().remove(this);
+				Main.requestAutosave();
 			}
 			break;
 		//if the block is of type checkpoint, setting the player's checkpoint location to the checkpoint block's location and removing it from its room
 		case CHECKPOINT:
 			if(isTouchingPlayer()) {
+				Main.playSound(SoundEffect.CHECKPOINT, row, col);
 				player.setCheckpointRow(row);
 				player.setCheckpointCol(col);
+				Main.debug("Checkpoint activated at (%d,%d) in %s", row, col, room.getName());
 				room.getBlocks().remove(this);
+				Main.requestAutosave();
 			}
 			break;
-		//if the block is of type movable, and if it is touching the player, moving the block according to the player's last move while also making sure the future move location is not a boundary
+		//movable blocks are pushed directly from Player.move()
 		case MOVABLE:
-			if(isTouchingPlayer()) {
-				switch(player.getMoveDirection()) {
-				case UP:
-					if(isMovingEnemy(rawArray, row - 1, col)) {
-						Block removingBlock = null;
-						for(Block block: room.getBlocks()) {
-							if(block.row == row - 1 && block.col == col) {
-								removingBlock = block;
-								break;
-							}
-						}
-						room.getBlocks().remove(removingBlock);
-					}
-					if(room.getRawArray()[row - 1][col] == '@') {
-						player.setCurrentRow(player.getCurrentRow() + 1);
-					}
-					else if(canMove(rawArray, row - 1, col))
-						row--;
-					break;
-				case DOWN:
-					if(isMovingEnemy(rawArray, row + 1, col)) {
-						Block removingBlock = null;
-						for(Block block: room.getBlocks()) {
-							if(block.row == row + 1 && block.col == col) {
-								removingBlock = block;
-								break;
-							}
-						}
-						room.getBlocks().remove(removingBlock);
-					}
-					if(room.getRawArray()[row + 1][col] == '@') {
-						player.setCurrentRow(player.getCurrentRow() - 1);
-					}
-					else if(canMove(rawArray, row + 1, col))
-						row++;
-					break;
-				case RIGHT:
-					if(isMovingEnemy(rawArray, row, col + 1)) {
-						Block removingBlock = null;
-						for(Block block: room.getBlocks()) {
-							if(block.row == row && block.col == col + 1) {
-								removingBlock = block;
-								break;
-							}
-						}
-						room.getBlocks().remove(removingBlock);
-					}
-					
-					if(room.getRawArray()[row][col + 1] == '@') 
-						player.setCurrentCol(player.getCurrentCol() - 1);
-					
-					else if(canMove(rawArray, row, col + 1))
-						col++;
-					break;
-				case LEFT:
-					if(isMovingEnemy(rawArray, row, col - 1)) {
-						Block removingBlock = null;
-						for(Block block: room.getBlocks()) {
-							if(block.row == row && block.col == col - 1) {
-								removingBlock = block;
-								break;
-							}
-						}
-						room.getBlocks().remove(removingBlock);
-					}
-					
-					if(room.getRawArray()[row][col - 1] == '@')
-						player.setCurrentCol(player.getCurrentCol() + 1);
-					
-					if(canMove(rawArray, row, col - 1))
-						col--;
-					break;
-				}
-			}
 			break;
 		//if the block is of type cannon, handling collisions and creating cannonball blocks in the order of the direction specified by the block, all if the counter and speed of the block are the same
 		case CANNON:
 			handleCollisions();
 			
 			if(speed == counter) {
+				boolean fired = false;
 				switch(direction) {
 				case UP:
-					Block block = new Block(row - 1, col, BlockType.CANNONBALL, Direction.UP, bulletSpeed);
-					block.setRoom(room);
-					room.getBlocks().add(block);
+					fired = spawnCannonballIfPossible(row - 1, col, Direction.UP);
 					break;
 				case DOWN:
-					Block block1 = new Block(row + 1, col, BlockType.CANNONBALL, Direction.DOWN, bulletSpeed);
-					block1.setRoom(room);
-					room.getBlocks().add(block1);
+					fired = spawnCannonballIfPossible(row + 1, col, Direction.DOWN);
 					break;
 				case LEFT:
-					Block block2 = new Block(row, col - 1, BlockType.CANNONBALL, Direction.LEFT, bulletSpeed);
-					block2.setRoom(room);
-					room.getBlocks().add(block2);
+					fired = spawnCannonballIfPossible(row, col - 1, Direction.LEFT);
 					break;
 				case RIGHT:
-					Block block3 = new Block(row, col + 1, BlockType.CANNONBALL, Direction.RIGHT, bulletSpeed);
-					block3.setRoom(room);
-					room.getBlocks().add(block3);
+					fired = spawnCannonballIfPossible(row, col + 1, Direction.RIGHT);
 					break;
 				}
+				if(fired)
+					Main.playSound(SoundEffect.CANNON_FIRE, row, col);
 				counter = 0;
 			} else
 				counter++;
@@ -249,31 +285,39 @@ public class Block {
 				switch(direction) {
 				case UP:
 					if(isBoundary(rawArray, row - 1, col)) {
+						Main.playSound(SoundEffect.CANNON_IMPACT, row, col);
 						room.getBlocks().remove(this);
 						break;
 					} else {
 						row--;
+						handleCollisions();
 					}
 					break;
 				case DOWN:
 					if(isBoundary(rawArray, row + 1, col)) {
+						Main.playSound(SoundEffect.CANNON_IMPACT, row, col);
 						room.getBlocks().remove(this);
 					} else {
 						row++;
+						handleCollisions();
 					}
 					break;
 				case LEFT:
 					if(isBoundary(rawArray, row, col - 1)) {
+						Main.playSound(SoundEffect.CANNON_IMPACT, row, col);
 						room.getBlocks().remove(this);
 					} else {
 						col--;
+						handleCollisions();
 					}
 					break;
 				case RIGHT:
 					if(isBoundary(rawArray, row, col + 1)) {
+						Main.playSound(SoundEffect.CANNON_IMPACT, row, col);
 						room.getBlocks().remove(this);
 					} else {
 						col++;
+						handleCollisions();
 					}
 					break;
 				}
@@ -288,17 +332,21 @@ public class Block {
 			if(speed == counter) {
 				if(direction.equals(Direction.RIGHT)) {
 					if(isBoundary(rawArray, row, col + 1)) {
+						Main.playSound(SoundEffect.HORIZONTAL_ENEMY_TURN, row, col);
 						direction = Direction.LEFT;
 						break;
 					} else
 						col++;
 				} else {
 					if(isBoundary(rawArray, row, col - 1)) {
+						Main.playSound(SoundEffect.HORIZONTAL_ENEMY_TURN, row, col);
 						direction = Direction.RIGHT;
 						break;
 					} else
 						col--;
 				}
+				Main.playSound(SoundEffect.HORIZONTAL_ENEMY_MOVE, row, col);
+				handleCollisions();
 				counter = 0;
 			} else
 				counter++;
@@ -313,16 +361,21 @@ public class Block {
 				
 				for(int i = row - 1; i <= row + 1; i++) {
 					for(int j = col - 1; j <= col + 1; j++) {
+						if(!room.contains(i, j) || isBoundary(rawArray, i, j) || room.isRandomEnemyRestrictedTile(i, j))
+							continue;
 						int[] pair = {i, j};
-						try {
-							if(!isBoundary(rawArray, i, j))
-								possibleNextLocations.add(pair);
-						} catch(ArrayIndexOutOfBoundsException exception) {}
+						possibleNextLocations.add(pair);
 					} 
+				}
+				if(possibleNextLocations.isEmpty()) {
+					counter = 0;
+					break;
 				}
 				int choice = (int) (Math.random() * (possibleNextLocations.size()));
 				row = possibleNextLocations.get(choice)[0];
 				col = possibleNextLocations.get(choice)[1];
+				Main.playSound(SoundEffect.RANDOM_ENEMY_MOVE, row, col);
+				handleCollisions();
 				counter = 0;
 			} else
 				counter++;

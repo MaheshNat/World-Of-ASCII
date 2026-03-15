@@ -1,0 +1,49 @@
+Audio assets bundled in this directory are CC0 / public-domain compatible game sounds.
+
+Files and sources:
+
+- player_step.wav
+  Source pack: "100 CC0 SFX #2"
+  Source page: https://opengameart.org/content/100-cc0-sfx-2
+  Direct download: https://opengameart.org/sites/default/files/sfx_100_v2.zip
+  Converted locally from the original OGG sources for JavaFX runtime compatibility.
+  License: CC0
+
+- door_transition.wav
+- block_push.wav
+  Source pack: "100 CC0 metal and wood SFX"
+  Source page: https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+  Direct download: https://opengameart.org/sites/default/files/100-CC0-wood-metal-SFX.zip
+  Converted locally from the original OGG sources for JavaFX runtime compatibility.
+  License: CC0
+
+- gold_pickup.wav
+  Direct file: https://opengameart.org/sites/default/files/snd_treasure.wav
+  Source page: https://opengameart.org/content/various-sound-effects-0
+  License: CC0
+
+- checkpoint.wav
+  Direct file: https://opengameart.org/sites/default/files/snd_getpowerup.wav
+  Source page: https://opengameart.org/content/various-sound-effects-0
+  License: CC0
+
+- damage.wav
+  Direct file: https://opengameart.org/sites/default/files/player_hit.wav
+  Source page: https://opengameart.org/content/various-sound-effects-0
+  License: CC0
+
+- cannon_fire.wav
+  Direct file: https://opengameart.org/sites/default/files/snd_gunshot1.wav
+  Source page: https://opengameart.org/content/various-sound-effects-0
+  License: CC0
+
+- cannon_impact.wav
+  Direct file: https://opengameart.org/sites/default/files/cannonball_tap.wav
+  Source page: https://opengameart.org/content/various-sound-effects-0
+  License: CC0
+
+- enemy_slide.wav
+- enemy_turn.wav
+- random_enemy_move.wav
+  Derived locally with ffmpeg filters from the bundled CC0 source clips above.
+  License: CC0 (same as their source clips)

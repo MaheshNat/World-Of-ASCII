@@ -1,0 +1,2 @@
+play:
+    ./scripts/play.sh

@@ -14,8 +14,10 @@ public class Room {
 	
 	private char[][] rawArray; //array of the room which contains the entire room, including it's blankArray and its blocks
 	private char[][] blankArray;
+	private HashSet<String> randomEnemyRestrictedTiles = new HashSet<String>();
 	
 	private Player player; //player to which the room belongs
+	private int lastLoggedBlockCount = -1;
 	
 	//room constructor
 	public Room(int rows, int cols, String name, char[][] rawArray, char[][] blankArray, ArrayList<Block> blocks) {
@@ -31,19 +33,6 @@ public class Room {
 		}
 		
 		this.blocks = blocks;
-	}
-	
-	//copy method, used to circumvent weird pointer crap
-	public static char[][] copy(char[][] input) {
-		char[][] output = new char[input.length][input[0].length];
-		
-		for(int i = 0; i < input.length; i++) {
-			for(int j = 0; j < input[i].length; j++) {
-				output[i][j] = input[i][j];
-			}
-		}
-		
-		return output;
 	}
 	
 	//method which is used to convert the player's current location along with the room's rawArray into a string for the game to display
@@ -85,6 +74,11 @@ public class Room {
 
 	public void setBlocks(ArrayList<Block> blocks) {
 		this.blocks = blocks;
+		for(Block block : blocks) {
+			block.setRoom(this);
+			if(player != null)
+				block.setPlayer(player);
+		}
 	}
 
 	public String getFilepath() {
@@ -104,7 +98,7 @@ public class Room {
 	}
 	
 	public char[][] getRawArray() {
-		char[][] rawArray = copy(blankArray);
+		char[][] rawArray = FileReader.copy(blankArray);
 		
 		for(Block block: blocks) {
 			rawArray[block.getRow()][block.getCol()] = BlockType.blockType2Character.get(block.getType());
@@ -124,6 +118,18 @@ public class Room {
 		this.blankArray = blankArray;
 	}
 
+	private String tileKey(int row, int col) {
+		return row + ":" + col;
+	}
+
+	public void addRandomEnemyRestrictedTile(int row, int col) {
+		randomEnemyRestrictedTiles.add(tileKey(row, col));
+	}
+
+	public boolean isRandomEnemyRestrictedTile(int row, int col) {
+		return randomEnemyRestrictedTiles.contains(tileKey(row, col));
+	}
+
 	public Player getPlayer() {
 		return player;
 	}
@@ -133,10 +139,43 @@ public class Room {
 		for(Block block: blocks)
 			block.setPlayer(player);
 	}
+
+	public Block getBlockAt(int row, int col) {
+		for(Block block : blocks) {
+			if(block.getRow() == row && block.getCol() == col)
+				return block;
+		}
+		return null;
+	}
+
+	public boolean contains(int row, int col) {
+		return row >= 0 && row < rows && col >= 0 && col < cols;
+	}
+
+	public GameSave.RoomState toSaveState() {
+		GameSave.RoomState state = new GameSave.RoomState();
+		state.name = name;
+		for(Block block : blocks)
+			state.blocks.add(block.toSaveState());
+		return state;
+	}
+
+	public void applySaveState(GameSave.RoomState state) {
+		ArrayList<Block> savedBlocks = new ArrayList<Block>();
+		for(GameSave.BlockState blockState : state.blocks)
+			savedBlocks.add(Block.fromSaveState(blockState));
+		setBlocks(savedBlocks);
+	}
 	
 	public void update() {
-		for(int i = 0; i < blocks.size(); i++)
-			blocks.get(i).update();
-		
+		ArrayList<Block> snapshot = new ArrayList<Block>(blocks);
+		if(Main.DEBUG && snapshot.size() >= 80 && snapshot.size() != lastLoggedBlockCount) {
+			Main.debug("Room %s block count=%d", name, snapshot.size());
+			lastLoggedBlockCount = snapshot.size();
+		}
+		for(Block block : snapshot) {
+			if(blocks.contains(block))
+				block.update();
+		}
 	}
 }

@@ -1,0 +1,7 @@
+/.gradle/
+/.gradle-user-home/
+/.local/
+/build/
+/out/
+/.world-of-ascii-debug.log
+/.world-of-ascii-save.json
